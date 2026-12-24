@@ -6,6 +6,7 @@ L'application ne recalcule pas les embeddings : elle lit des résultats déjà c
 Elle réapplique seulement la règle de décision, ce qui permet de changer un seuil en direct.
 """
 from pathlib import Path
+from textwrap import wrap
 
 import pandas as pd
 import plotly.graph_objects as go
@@ -43,11 +44,12 @@ SITUATIONS = {
     "S6": "Activité exclue, données financières incomplètes",
 }
 
-# Couleur + icône + mot : la décision n'est jamais donnée par la couleur seule.
+# Mot affiché, couleur des graphiques, nom de couleur Streamlit, fond clair des tableaux.
+# La décision est toujours écrite en toutes lettres, jamais donnée par la couleur seule.
 DECISIONS = {
-    "CONFORME": ("Conforme", "✅", "#0aac23"),
-    "EXCLUE": ("Exclue", "⛔", "#dc3c3d"),
-    "À VÉRIFIER": ("À vérifier", "🔎", "#fbb315"),
+    "CONFORME": ("Conforme", "#0aac23", "green", "#e3f6e6"),
+    "EXCLUE": ("Exclue", "#dc3c3d", "red", "#fde8e8"),
+    "À VÉRIFIER": ("À vérifier", "#fbb315", "orange", "#fff3d6"),
 }
 RATIOS_FR = {"conforme": "Conformes", "non_conforme": "Non conformes", "indetermine": "Données manquantes"}
 
@@ -125,9 +127,19 @@ def millions(x):
     return "n. d." if pd.isna(x) else nombre(x / 1e6, 1 if abs(x) < 1e8 else 0) + " M$"
 
 
-def badge(decision):
-    mot, icone, _ = DECISIONS[decision]
-    return f"{icone} {mot}"
+def mot(decision):
+    return DECISIONS[decision][0]
+
+
+def etiquette(decision, texte=None):
+    """Étiquette colorée (syntaxe Markdown de Streamlit)."""
+    return f":{DECISIONS[decision][2]}-badge[{texte or mot(decision)}]"
+
+
+def colorer(t, colonnes):
+    """Fond clair derrière la décision dans les tableaux."""
+    fonds = {d[0]: f"background-color: {d[3]}" for d in DECISIONS.values()}
+    return t.style.map(lambda v: fonds.get(v, ""), subset=colonnes)
 
 
 def mise_en_forme(fig, hauteur, **options):
@@ -145,23 +157,24 @@ def afficher(fig, cle):
 
 def barres(noms, valeurs, couleurs, cle, survol=None):
     """Barres horizontales triées telles que fournies, valeur écrite au bout."""
+    etiquettes = ["<br>".join(wrap(n, 34)) for n in noms]     # noms longs sur deux lignes : place pour les barres
     fig = go.Figure(go.Bar(
-        x=valeurs, y=noms, orientation="h", marker=dict(color=couleurs, cornerradius=4), width=0.6,
+        x=valeurs, y=etiquettes, orientation="h", marker=dict(color=couleurs, cornerradius=4), width=0.6,
         text=[nombre(v) for v in valeurs], textposition="outside", cliponaxis=False,
         customdata=survol if survol is not None else noms, hovertemplate="%{customdata}<extra></extra>"))
-    fig.update_xaxes(visible=False, range=[0, max(max(valeurs), 1) * 1.12], fixedrange=True)
+    fig.update_xaxes(visible=False, range=[0, max(max(valeurs), 1) * 1.25], fixedrange=True)
     fig.update_yaxes(autorange="reversed", automargin=True, title=None, fixedrange=True, ticksuffix="  ")
     afficher(mise_en_forme(fig, 46 * len(noms) + 20), cle)
 
 
 def tableau(r, cle):
     t = pd.DataFrame({
-        "Entreprise": r["entreprise"], "Ticker": r["ticker"], "Décision": r["decision"].map(badge),
+        "Entreprise": r["entreprise"], "Ticker": r["ticker"], "Décision": r["decision"].map(mot),
         "Activité détectée": r["activite"], "Ratios": r["ratios"].map(RATIOS_FR),
         "Dette / capi.": 100 * r["r1"], "Trésorerie / capi.": 100 * r["r2"],
         "Intérêts / CA": 100 * r["r3"], "Groupe d'activité": r["groupe"]})
     pct = st.column_config.NumberColumn(format="%.1f %%")
-    st.dataframe(t, hide_index=True, width="stretch", key=cle, placeholder="n. d.",
+    st.dataframe(colorer(t, ["Décision"]), hide_index=True, width="stretch", key=cle, placeholder="n. d.",
                  column_config={c: pct for c in ["Dette / capi.", "Trésorerie / capi.", "Intérêts / CA"]})
 
 
@@ -183,9 +196,9 @@ def page_ensemble():
 
     c = st.columns(4)
     c[0].metric("Entreprises analysées", len(r), border=True)
-    c[1].metric("✅ Conformes", int(n["CONFORME"]), border=True)
-    c[2].metric("⛔ Exclues", int(n["EXCLUE"]), border=True)
-    c[3].metric("🔎 À vérifier", int(n["À VÉRIFIER"]), border=True)
+    c[1].metric(etiquette("CONFORME", "Conformes"), int(n["CONFORME"]), border=True)
+    c[2].metric(etiquette("EXCLUE", "Exclues"), int(n["EXCLUE"]), border=True)
+    c[3].metric(etiquette("À VÉRIFIER"), int(n["À VÉRIFIER"]), border=True)
     note_provisoire()
 
     gauche, droite = st.columns([3, 2], gap="large")
@@ -194,10 +207,10 @@ def page_ensemble():
         ordre = ["S1", "S3", "S4", "S6", "S2", "S5"]
         dec = r.drop_duplicates("situation").set_index("situation")["decision"]
         vc = r["situation"].value_counts()
-        noms = [f"{DECISIONS[dec[s]][1]} {SITUATIONS[s]}" for s in ordre]
-        barres(noms, [int(vc[s]) for s in ordre], [DECISIONS[dec[s]][2] for s in ordre], "situations",
+        noms = [SITUATIONS[s] for s in ordre]
+        barres(noms, [int(vc[s]) for s in ordre], [DECISIONS[dec[s]][1] for s in ordre], "situations",
                [f"{DECISIONS[dec[s]][0]} : {vc[s]} entreprises<br>{SITUATIONS[s]}" for s in ordre])
-        st.caption("✅ conforme · ⛔ exclue · 🔎 à vérifier")
+        st.markdown(" ".join(etiquette(d) for d in DECISIONS))
     with droite:
         st.subheader("Activités détectées")
         a = r.loc[r["activite"] != "Aucune", "activite"].value_counts()
@@ -212,7 +225,7 @@ def page_ensemble():
             f"{passe - n['CONFORME']} entreprises signalées, comme Brown-Forman (spiritueux).")
 
     st.subheader("Toutes les entreprises")
-    choix = st.pills("Décision", list(DECISIONS), format_func=badge, default="CONFORME", key="filtre_decision")
+    choix = st.pills("Décision", list(DECISIONS), format_func=mot, default="CONFORME", key="filtre_decision")
     vue = r if choix is None else r[r["decision"] == choix]
     st.caption(f"{len(vue)} entreprises. Clique sur un titre de colonne pour trier.")
     tableau(vue, "table_ensemble")
@@ -230,9 +243,9 @@ def carte_ratio(col, titre, formule, valeur, plafond, passe):
         st.markdown(f"**{titre}**")
         st.markdown(f"## {pourcent(valeur)}")
         if pd.isna(valeur):
-            verdict = "🔎 Non calculable, donnée absente"
+            verdict = ":orange-badge[Non calculable] donnée absente"
         else:
-            verdict = ("✅ Sous le plafond" if passe else "⛔ Au-dessus du plafond") + f" de {plafond} %"
+            verdict = (":green-badge[Respecté]" if passe else ":red-badge[Dépassé]") + f" plafond de {plafond} %"
         st.markdown(verdict)
         st.caption(formule)
 
@@ -250,9 +263,8 @@ def page_entreprise():
                        format_func=lambda i: r.at[i, "libelle"], key="entreprise")
     e = r.loc[cik]
 
-    mot, icone, _ = DECISIONS[e["decision"]]
     boite = {"CONFORME": st.success, "EXCLUE": st.error, "À VÉRIFIER": st.warning}[e["decision"]]
-    boite(f"**{e['entreprise']} : {mot.lower()}.** {SITUATIONS[e['situation']]}.", icon=icone)
+    boite(f"**{e['entreprise']} : {mot(e['decision']).lower()}.** {SITUATIONS[e['situation']]}.")
     if cik in DEMO:
         st.markdown(f"**Notre lecture :** {DEMO[cik][1]} *(avis de l'équipe, pas une sortie du modèle)*")
 
@@ -260,7 +272,7 @@ def page_entreprise():
     gauche, droite = st.columns(2, gap="large")
     with gauche:
         z = pd.Series({nom: e[f"z_{c}"] for c, nom in CATEGORIES.items()}).sort_values()
-        couleurs = [DECISIONS["EXCLUE"][2] if v >= SEUIL_PROJET else GRIS for v in z]
+        couleurs = [DECISIONS["EXCLUE"][1] if v >= SEUIL_PROJET else GRIS for v in z]
         fig = go.Figure(go.Bar(
             x=z.values, y=list(z.index), orientation="h", width=0.55, marker=dict(color=couleurs, cornerradius=4),
             text=[nombre(v, 2) for v in z], textposition="outside", cliponaxis=False,
@@ -288,8 +300,7 @@ def page_entreprise():
 
     st.subheader("Filtre 2 · Les ratios financiers (AAOIFI n° 21)")
     if pd.isna(e["market_cap"]) and pd.isna(e["total_assets"]):
-        st.warning("Aucune donnée financière exploitable pour cette entreprise : les ratios ne sont pas calculables.",
-                   icon="🔎")
+        st.warning("Aucune donnée financière exploitable pour cette entreprise : les ratios ne sont pas calculables.")
         return
     c = st.columns(3)
     capi = millions(e["market_cap"])
@@ -321,7 +332,7 @@ def page_groupes():
                               format_func=lambda g: f"{GROUPES[g]} ({tailles[g]})")
         actif, nom = r["cluster"] == valeur, GROUPES[valeur]
     elif mode == "Une décision":
-        valeur = c2.selectbox("Décision", list(DECISIONS), format_func=badge)
+        valeur = c2.selectbox("Décision", list(DECISIONS), format_func=mot)
         actif, nom = r["decision"] == valeur, DECISIONS[valeur][0]
     else:
         nom = c2.selectbox("Activité", list(CATEGORIES.values()))
@@ -331,13 +342,13 @@ def page_groupes():
     for masque, couleur, taille, opacite in [(~actif, GRIS, 8, 0.7), (actif, BLEU, 12, 1)]:
         s = r[masque]
         fig.add_scatter(x=s["x"], y=s["y"], mode="markers", text=s["entreprise"],
-                        customdata=s[["groupe", "activite"]].assign(d=s["decision"].map(badge)).to_numpy(),
+                        customdata=s[["groupe", "activite"]].assign(d=s["decision"].map(mot)).to_numpy(),
                         marker=dict(color=couleur, size=taille, opacity=opacite, line=dict(color="white", width=1.5)),
                         hovertemplate="<b>%{text}</b><br>%{customdata[0]}<br>%{customdata[2]}"
                                       "<br>Activité détectée : %{customdata[1]}<extra></extra>")
     fig.update_xaxes(visible=False)
     fig.update_yaxes(visible=False)
-    st.markdown(f"🔵 **{nom}** : {int(actif.sum())} entreprises · ⚪ les autres")
+    st.markdown(f":blue[●] **{nom}** : {int(actif.sum())} entreprises · :gray[●] les autres")
     afficher(mise_en_forme(fig, 540), "carte")
     st.caption("Survole un point pour voir l'entreprise. Les axes n'ont pas d'unité : seule la proximité compte.")
 
@@ -368,16 +379,17 @@ def page_regles():
     for col, d in zip(st.columns(3), DECISIONS):
         n, n0 = int((r["decision"] == d).sum()), int((ref["decision"] == d).sum())
         ecart = "identique au projet" if n == n0 else f"{n - n0:+d} par rapport au projet"
-        col.metric(badge(d), n, ecart, delta_color="off", delta_arrow="off" if n == n0 else "auto", border=True)
+        col.metric(etiquette(d), n, ecart, delta_color="off", delta_arrow="off" if n == n0 else "auto", border=True)
 
     change = r["decision"] != ref["decision"]
     st.subheader(f"{int(change.sum())} décisions changent")
     if change.any():
         t = r[change]
-        st.dataframe(pd.DataFrame({
-            "Entreprise": t["entreprise"], "Avec les règles du projet": ref.loc[change, "decision"].map(badge),
-            "Avec tes règles": t["decision"].map(badge), "Activité détectée": t["activite"],
-            "Ratios": t["ratios"].map(RATIOS_FR), "Score maximal": t["z_max"]}),
+        avant, apres = "Avec les règles du projet", "Avec tes règles"
+        st.dataframe(colorer(pd.DataFrame({
+            "Entreprise": t["entreprise"], avant: ref.loc[change, "decision"].map(mot),
+            apres: t["decision"].map(mot), "Activité détectée": t["activite"],
+            "Ratios": t["ratios"].map(RATIOS_FR), "Score maximal": t["z_max"]}), [avant, apres]),
             hide_index=True, width="stretch",
             column_config={"Score maximal": st.column_config.NumberColumn(format="%.2f")})
     else:
@@ -443,14 +455,14 @@ def page_methode():
 # ------------------------------------------------------------------------------------------
 # Navigation
 # ------------------------------------------------------------------------------------------
-st.set_page_config(page_title="Filtrage ESG et charia", page_icon="📊", layout="wide")
+st.set_page_config(page_title="Filtrage ESG et charia", layout="wide")
 st.html("<style>.block-container {padding-top: 4.5rem;}</style>")   # moins de vide en haut, utile au projecteur
 D, PASSAGES, SUJETS, REQUETES = charger()
 
 st.navigation([
-    st.Page(page_ensemble, title="Vue d'ensemble", icon="📊", default=True),
-    st.Page(page_entreprise, title="Une entreprise", icon="🏢", url_path="entreprise"),
-    st.Page(page_groupes, title="Groupes d'activité", icon="🗺️", url_path="groupes"),
-    st.Page(page_regles, title="Changer les règles", icon="🎚️", url_path="regles"),
-    st.Page(page_methode, title="Méthode et limites", icon="📘", url_path="methode"),
+    st.Page(page_ensemble, title="Vue d'ensemble", default=True),
+    st.Page(page_entreprise, title="Une entreprise", url_path="entreprise"),
+    st.Page(page_groupes, title="Groupes d'activité", url_path="groupes"),
+    st.Page(page_regles, title="Changer les règles", url_path="regles"),
+    st.Page(page_methode, title="Méthode et limites", url_path="methode"),
 ], position="top").run()
