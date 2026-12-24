@@ -1,11 +1,14 @@
 [project]
-name = "blank-app-template"
+name = "filtrage-esg-charia-dashboard"
 version = "0.1.0"
-description = "A simple Streamlit app template."
+description = "Dashboard Streamlit du filtrage ESG et charia."
 readme = "README.md"
-requires-python = ">=3.14"
+requires-python = ">=3.11"
 dependencies = [
     "streamlit>=1.61.1",
+    "plotly>=5.24",
+    "pandas>=2.2",
+    "pyarrow",
 ]
 
 [tool.uv]
